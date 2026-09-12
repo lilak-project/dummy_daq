@@ -37,31 +37,31 @@ def _read(path, default):
         return default
 
 
-def load_credentials() -> dict:
-    return _read(config.CREDENTIALS, {})
+def load_credentials(role) -> dict:
+    return _read(role.credentials, {})
 
 
-def save_credentials(elog_url: str, elog_token: str) -> None:
-    config.STATE_DIR.mkdir(parents=True, exist_ok=True)
-    config.CREDENTIALS.write_text(
+def save_credentials(role, elog_url: str, elog_token: str) -> None:
+    role.dir.mkdir(parents=True, exist_ok=True)
+    role.credentials.write_text(
         json.dumps({"elog_url": elog_url, "elog_token": elog_token}, indent=2) + "\n")
 
 
-def load_run() -> dict:
-    return _read(config.RUNSTATE, {"number": 0, "active": False, "started_at": None,
-                                   "stopped_at": None, "stop_at": None})
+def load_run(role) -> dict:
+    return _read(role.runstate, {"number": 0, "active": False, "started_at": None,
+                                 "stopped_at": None, "stop_at": None})
 
 
-def save_run(state: dict) -> None:
-    config.STATE_DIR.mkdir(parents=True, exist_ok=True)
-    config.RUNSTATE.write_text(json.dumps(state, indent=2) + "\n")
+def save_run(role, state: dict) -> None:
+    role.dir.mkdir(parents=True, exist_ok=True)
+    role.runstate.write_text(json.dumps(state, indent=2) + "\n")
 
 
 # ── Readings ─────────────────────────────────────────────────────────────────
 # Invented, but stable within a run and plausible: a logbook test is worthless if
 # every reading is a fresh random number with no relationship to the run.
-def readings() -> dict:
-    run = load_run()
+def readings(role) -> dict:
+    run = load_run(role)
     seed = (run.get("number") or 0) * 31 + (0 if run.get("active") else 7)
     rng = random.Random(seed)
     elapsed = 0.0
@@ -90,20 +90,19 @@ LOG_FIELDS = [
 ]
 
 
-def handshake_payload() -> dict:
-    out: dict[str, Any] = {
-        "name": config.LABEL,
-        "description": f"Stand-in {config.ROLE.replace('_', ' ')} for exercising the elog chain.",
-        "is_system": config.IS_SYSTEM,
-    }
-    out["log_fields"] = [] if config.IS_SYSTEM else LOG_FIELDS
-    return out
-
-
-def status_reply(run_number: Optional[int] = None) -> dict:
-    r = readings()
+def handshake_payload(role) -> dict:
     return {
-        "title": f"{config.LABEL} · run {r['run_number']} {r['state']}",
+        "name": role.label,
+        "description": f"Stand-in {role.kind.replace('_', ' ')} for exercising the elog chain.",
+        "is_system": role.is_system,
+        "log_fields": [] if role.is_system else LOG_FIELDS,
+    }
+
+
+def status_reply(role, run_number: Optional[int] = None) -> dict:
+    r = readings(role)
+    return {
+        "title": f"{role.label} · run {r['run_number']} {r['state']}",
         "body": "\n".join(f"{k}: {v}" for k, v in r.items()),
         "fields": {
             "run_number":   r["run_number"],
@@ -117,17 +116,17 @@ def status_reply(run_number: Optional[int] = None) -> dict:
 
 
 # ── Push (systems only) ──────────────────────────────────────────────────────
-def _post(log_type: int, run_number: int, title: str, body: str,
+def _post(role, log_type: int, run_number: int, title: str, body: str,
           fields: dict | None = None) -> None:
-    creds = load_credentials()
+    creds = load_credentials(role)
     url, token = creds.get("elog_url"), creds.get("elog_token")
     if not url or not token:
-        print(f"[elog] no credentials yet; run {run_number} not pushed", flush=True)
+        print(f"[elog:{role.key}] no credentials yet; run {run_number} not pushed", flush=True)
         return
     try:
         target = portal_peer.resolve(url.rstrip("/")) + "/api/logs"
     except portal_peer.PortalPeerError as err:
-        print(f"[elog] cannot reach elog: {err}", flush=True)
+        print(f"[elog:{role.key}] cannot reach elog: {err}", flush=True)
         return
     envelope = {"title": title, "body": body, "log_type": log_type,
                 "run_number": run_number, "is_auto": True}
@@ -139,50 +138,52 @@ def _post(log_type: int, run_number: int, title: str, body: str,
         method="POST")
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as answer:
-            print(f"[elog] run {run_number} {'start' if log_type == LOG_TYPE_START else 'end'}"
+            print(f"[elog:{role.key}] run {run_number} {'start' if log_type == LOG_TYPE_START else 'end'}"
                   f" -> HTTP {answer.status}", flush=True)
     except (urllib.error.URLError, OSError) as err:
         # A logbook being unreachable is never the DAQ's problem.
-        print(f"[elog] push failed for run {run_number}: {err}", flush=True)
+        print(f"[elog:{role.key}] push failed for run {run_number}: {err}", flush=True)
 
 
-def push(log_type: int, run_number: int, title: str, body: str, fields=None) -> None:
-    threading.Thread(target=_post, args=(log_type, run_number, title, body, fields),
-                     name=f"elog-push-{run_number}", daemon=True).start()
+def push(role, log_type: int, run_number: int, title: str, body: str, fields=None) -> None:
+    threading.Thread(target=_post, args=(role, log_type, run_number, title, body, fields),
+                     name=f"elog-push-{role.key}-{run_number}", daemon=True).start()
 
 
-def start_run(seconds: Optional[float] = None) -> dict:
+def start_run(role, seconds: Optional[float] = None) -> dict:
     """Open a run. With `seconds`, it closes itself — a timed run, so a test can
     be set going and left alone instead of watched for the Stop button."""
     now = time.time()
-    run = load_run()
+    run = load_run(role)
     run.update(number=(run.get("number") or 0) + 1, active=True, started_at=now,
                stopped_at=None, stop_at=(now + seconds) if seconds else None)
-    save_run(run)
-    if config.IS_SYSTEM:
+    save_run(role, run)
+    if role.is_system:
         body = [f"started: {datetime.now(timezone.utc).isoformat(timespec='seconds')}"]
         if seconds:
             body.append(f"timed run: {seconds:g} s")
-        push(LOG_TYPE_START, run["number"], f"{config.LABEL} · Run {run['number']}", "\n".join(body))
+        push(role, LOG_TYPE_START, run["number"],
+             f"{role.label} · Run {run['number']}", "\n".join(body))
     return run
 
 
-def stop_run() -> dict:
-    run = load_run()
+def stop_run(role) -> dict:
+    run = load_run(role)
     if not run.get("active"):
         return run
     run.update(active=False, stopped_at=time.time(), stop_at=None)
-    save_run(run)
-    if config.IS_SYSTEM:
-        r = readings()
+    save_run(role, run)
+    if role.is_system:
+        r = readings(role)
         # Start and End carry the same base, so the pair reads together in a list.
-        push(LOG_TYPE_END, run["number"], f"{config.LABEL} · Run {run['number']} — finished",
+        push(role, LOG_TYPE_END, run["number"],
+             f"{role.label} · Run {run['number']} — finished",
              "\n".join(f"{k}: {v}" for k, v in r.items()))
     return run
 
 
 def watch_timed_runs(interval: float = 1.0) -> threading.Thread:
-    """Close a timed run when its clock runs out.
+    """Close a timed run when its clock runs out — for every role.
 
     A polling thread rather than a Timer: the deadline lives in the run state on
     disk, so a restart mid-run still closes it (a lost Timer would leave the run
@@ -192,13 +193,14 @@ def watch_timed_runs(interval: float = 1.0) -> threading.Thread:
     def loop() -> None:
         while True:
             time.sleep(interval)
-            try:
-                run = load_run()
-                if run.get("active") and run.get("stop_at") and time.time() >= run["stop_at"]:
-                    print(f"[run] timed run {run['number']} reached its end", flush=True)
-                    stop_run()
-            except Exception as exc:                      # noqa: BLE001 — never die
-                print(f"[run] watcher: {exc}", flush=True)
+            for role in config.ROLES.values():
+                try:
+                    run = load_run(role)
+                    if run.get("active") and run.get("stop_at") and time.time() >= run["stop_at"]:
+                        print(f"[run:{role.key}] timed run {run['number']} reached its end", flush=True)
+                        stop_run(role)
+                except Exception as exc:                  # noqa: BLE001 — never die
+                    print(f"[run:{role.key}] watcher: {exc}", flush=True)
 
     thread = threading.Thread(target=loop, name="timed-run-watch", daemon=True)
     thread.start()
