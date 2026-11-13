@@ -1,14 +1,16 @@
 # dummy_daq — stand-in DAQs for exercising the elog logging chain
 
-One codebase, three portal registrations. What each instance *is* comes from
-`DUMMY_ROLE`, so the test bed mirrors the real experiment's topology without
-three copies of a fake DAQ to keep in step:
+One portal service playing several stand-in DAQs at once. Each role is a path
+(`/api/<role>/…`) and registers in elog on its own, so the test bed has the
+real experiment's topology — a main system and systems beside it — on one card.
+The cast is `DUMMY_ROLES` (`key:kind:label[:rate]`, comma separated; `rate` is the
+trigger rate in Hz the role wanders around, ±10 %); the default:
 
-| portal service   | `DUMMY_ROLE`  | in elog                                    |
-|------------------|---------------|--------------------------------------------|
-| `dummy_ganil`    | `main_system` | owns the experiment's run; pushes Start/End |
-| `dummy_mte`      | `system`      | owns its own counter; pushes Start/End      |
-| `dummy_compass`  | `system`      | owns its own counter; pushes Start/End      |
+| role    | kind          | rate   | in elog                                     |
+|---------|---------------|--------|---------------------------------------------|
+| `alpha` | `main_system` | 500 Hz | owns the experiment's run; pushes Start/End |
+| `beta`  | `system`      | 100 Hz | owns its own counter; pushes Start/End      |
+| `gamma` | `system`      | 10 Hz  | owns its own counter; pushes Start/End      |
 
 It holds no hardware and reads nothing real. Its numbers are invented but stable
 within a run (seeded from the run number), so a log filed twice during one run
@@ -16,13 +18,15 @@ says the same thing twice — which is what makes a logbook test readable.
 
 ## The console
 
-Open any of the three from the portal and you get one page driving all of them:
-the browser is already authenticated to the portal, so a page served at
-`/p/dummy_ganil/` can call `/p/dummy_mte/api/...` directly. Peers are discovered
-from the portal's own manifests (any managed service whose start recipe sets
-`DUMMY_ROLE`), so a fourth needs no code change.
+One page drives every role: a row each, with its state, run and readings, a
+run length and Start / Stop.
 
-Each row takes a number of seconds: a **timed run** closes itself, so a test can
+The console is `frontend/` (React on the NEON kit, `../neon_ui`), built into
+`frontend/dist` and served by the backend at `/`:
+
+    cd frontend && npm install && npm run build
+
+Each row takes a run length: a **timed run** closes itself, so a test can
 be set going and left alone. The deadline lives in the run state on disk and a
 polling thread enforces it — a restart mid-run still closes the run, where a
 lost Timer would leave it open for ever.

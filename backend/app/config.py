@@ -13,16 +13,16 @@ from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
-#: `<role>:<kind>:<label>` entries, comma separated. Roles are configuration so a
+#: `<role>:<kind>:<label>[:<trigger rate Hz>]` entries, comma separated. Roles are configuration so a
 #: bench with a different cast — no MTE, say — needs no code change.
 #:   main_system — owns the experiment's run number; pushes Start/End
 #:   system      — owns its OWN counter; pushes Start/End
 #:   service     — owns nothing; answers when elog asks (pull)
 _SPEC = os.environ.get(
     "DUMMY_ROLES",
-    "ganil:main_system:Dummy GANIL DAQ,"
-    "mte:system:Dummy MTE DAQ,"
-    "compass:system:Dummy CoMPASS DAQ",
+    "alpha:main_system:Alpha:500,"
+    "beta:system:Beta:100,"
+    "gamma:system:Gamma:10",
 )
 
 LABEL = os.environ.get("DUMMY_LABEL", "Dummy DAQ")
@@ -38,8 +38,8 @@ class Role:
     """One stand-in DAQ. Its state is its own directory, so two roles cannot
     tread on each other's run counter or credentials."""
 
-    def __init__(self, key: str, kind: str, label: str) -> None:
-        self.key, self.kind, self.label = key, kind, label
+    def __init__(self, key: str, kind: str, label: str, rate: float = 1000.0) -> None:
+        self.key, self.kind, self.label, self.rate = key, kind, label, rate
 
     @property
     def is_system(self) -> bool:
@@ -66,7 +66,8 @@ def _parse(spec: str) -> "dict[str, Role]":
             continue
         key, kind = parts[0], parts[1]
         label = parts[2] if len(parts) > 2 and parts[2] else key
-        out[key] = Role(key, kind, label)
+        rate = float(parts[3]) if len(parts) > 3 and parts[3] else 1000.0
+        out[key] = Role(key, kind, label, rate)
     return out
 
 

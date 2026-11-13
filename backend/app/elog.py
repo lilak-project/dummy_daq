@@ -66,15 +66,18 @@ def readings(role) -> dict:
     rng = random.Random(seed)
     elapsed = 0.0
     if run.get("started_at"):
-        end = run.get("stopped_at") or time.time()
+        end = run.get("stopped_at") or min(time.time(), run.get("stop_at") or time.time())
         elapsed = max(0.0, end - run["started_at"])
     return {
         "run_number": run.get("number") or 0,
         "state": "running" if run.get("active") else "idle",
         "elapsed_s": round(elapsed, 1),
-        "trigger_rate": round(rng.uniform(800, 1200), 1),
+        # The role's own rate, give or take 10 %, fresh on every read while a
+        # run is open: a rate that wanders is what a live screen is meant to show.
+        # Nothing triggers while no run is open.
+        "trigger_rate": round(role.rate * random.uniform(0.9, 1.1), 1) if run.get("active") else 0.0,
         "dead_time": round(rng.uniform(0.5, 8.0), 2),
-        "events": int(elapsed * rng.uniform(800, 1200)),
+        "events": int(elapsed * role.rate),
     }
 
 
@@ -155,7 +158,8 @@ def start_run(role, seconds: Optional[float] = None) -> dict:
     be set going and left alone instead of watched for the Stop button."""
     now = time.time()
     run = load_run(role)
-    run.update(number=(run.get("number") or 0) + 1, active=True, started_at=now,
+    # A number set ahead (`next`, from the console) wins once, then the count goes on.
+    run.update(number=run.pop("next", None) or (run.get("number") or 0) + 1, active=True, started_at=now,
                stopped_at=None, stop_at=(now + seconds) if seconds else None)
     save_run(role, run)
     if role.is_system:
@@ -171,7 +175,10 @@ def stop_run(role) -> dict:
     run = load_run(role)
     if not run.get("active"):
         return run
-    run.update(active=False, stopped_at=time.time(), stop_at=None)
+    # A timed run ends at its deadline, not when the watcher (once a second)
+    # gets round to it -- a 30 s run is 30 s long.
+    end = min(time.time(), run["stop_at"]) if run.get("stop_at") else time.time()
+    run.update(active=False, stopped_at=end, stop_at=None)
     save_run(role, run)
     if role.is_system:
         r = readings(role)

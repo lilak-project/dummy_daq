@@ -16,7 +16,8 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import config, elog
 
@@ -92,6 +93,21 @@ def run_start(role: str, seconds: float = 0) -> dict:
     return elog.start_run(_role(role), seconds if seconds > 0 else None)
 
 
+@app.post("/api/{role}/run/next", tags=["run"])
+def run_next(role: str, number: int) -> dict:
+    """Set the number the NEXT run takes; the last run keeps its own number.
+    Nothing is pushed. Refused while a run is open: its number is already in elog."""
+    r = _role(role)
+    run = elog.load_run(r)
+    if run.get("active"):
+        raise HTTPException(409, "a run is open; stop it first")
+    if number < 1:
+        raise HTTPException(400, "run numbers start at 1")
+    run["next"] = number
+    elog.save_run(r, run)
+    return run
+
+
 @app.post("/api/{role}/run/stop", tags=["run"])
 def run_stop(role: str) -> dict:
     return elog.stop_run(_role(role))
@@ -109,83 +125,24 @@ def status(role: str) -> dict:
             "remaining_s": remaining, "readings": elog.readings(r)}
 
 
-_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<title>{label}</title>
-<style>
- :root {{ color-scheme: light dark; }}
- body {{ font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 28px; }}
- .wrap {{ max-width: 720px; margin: 0 auto; }}
- h1 {{ font-size: 19px; margin: 0 0 2px; }}
- .sub {{ color: #888; font-size: 13px; margin-bottom: 18px; }}
- .row {{ border: 1px solid #8884; border-radius: 12px; padding: 14px 16px; margin-bottom: 10px;
-         display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }}
- .name {{ font-weight: 600; }}
- .kind {{ color: #888; font-size: 12px; font-family: ui-monospace, monospace; }}
- .state {{ font-size: 13px; margin-top: 3px; }}
- .dot {{ display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }}
- button {{ font: inherit; padding: 7px 15px; border-radius: 8px; border: 1px solid #8886;
-           background: #8881; cursor: pointer; margin-left: 6px; }}
- button:disabled {{ opacity: .4; cursor: default; }}
- input {{ font: inherit; width: 68px; padding: 6px 8px; border-radius: 8px;
-          border: 1px solid #8886; background: transparent; color: inherit; }}
- pre {{ margin: 6px 0 0; font-size: 11.5px; color: #888; white-space: pre-wrap; }}
-</style></head><body><div class="wrap">
-<h1>{label}</h1>
-<div class="sub">stand-in DAQs for exercising the elog chain — one service, one card</div>
-<div id="rows"></div>
-</div><script>
-// Served directly this is empty; behind the portal it is "/p/<name>".
-const BASE = window.__PORTAL_BASE__ || "";
-const $ = (id) => document.getElementById(id);
-let ROLES = [];
+class UiFiles(StaticFiles):
+    """The built console (frontend/, NEON). The HTML is revalidated on every
+    load so a redeploy is picked up; the fingerprinted assets cache hard."""
 
-async function draw() {{
-  ROLES = await fetch(BASE + "/api/roles").then((r) => r.json());
-  $("rows").innerHTML = ROLES.map((r) => `
-    <div class="row">
-      <div>
-        <div class="name">${{r.label}} <span class="kind">${{r.kind}}</span></div>
-        <div class="state" id="st-${{r.key}}">…</div>
-        <pre id="rd-${{r.key}}"></pre>
-      </div>
-      <div>
-        <input id="sec-${{r.key}}" type="number" min="0" step="5" value="30" title="seconds; 0 = open-ended">
-        <button id="go-${{r.key}}">Start</button>
-        <button id="halt-${{r.key}}">Stop</button>
-      </div>
-    </div>`).join("");
-  for (const r of ROLES) {{
-    $("go-" + r.key).onclick = async () => {{
-      const s = parseFloat($("sec-" + r.key).value) || 0;
-      await fetch(BASE + "/api/" + r.key + "/run/start?seconds=" + s, {{ method: "POST" }});
-      poll();
-    }};
-    $("halt-" + r.key).onclick = async () => {{
-      await fetch(BASE + "/api/" + r.key + "/run/stop", {{ method: "POST" }}); poll();
-    }};
-  }}
-  poll();
-}}
-
-async function poll() {{
-  for (const r of ROLES) {{
-    try {{
-      const s = await fetch(BASE + "/api/" + r.key + "/status").then((x) => x.json());
-      $("st-" + r.key).innerHTML =
-        '<span class="dot" style="background:' + (s.active ? "#2f9e44" : "#999") + '"></span>'
-        + (s.active ? "running" : "idle") + " · run " + (s.number || 0)
-        + (s.remaining_s != null ? " · " + s.remaining_s.toFixed(0) + "s left" : "");
-      $("rd-" + r.key).textContent = Object.entries(s.readings)
-        .map(([k, v]) => k.padEnd(14) + v).join("   ");
-      $("go-" + r.key).disabled = s.active;
-      $("halt-" + r.key).disabled = !s.active;
-    }} catch (e) {{ $("st-" + r.key).textContent = "unreachable"; }}
-  }}
-}}
-draw(); setInterval(poll, 3000);
-</script></body></html>"""
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if path.endswith(".html") or path in ("", "."):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
 
 
-@app.get("/", response_class=HTMLResponse, tags=["ui"])
-def index() -> str:
-    return _PAGE.format(label=config.LABEL)
+_UI = config.BACKEND_ROOT.parent / "frontend" / "dist"
+if _UI.is_dir():
+    # Mounted last so it never shadows /api.
+    app.mount("/", UiFiles(directory=_UI, html=True), name="ui")
+else:
+    log.warning("console not built at %s - run `npm run build` in frontend/", _UI)
+
+    @app.get("/", tags=["ui"])
+    def missing_ui() -> dict:
+        return {"detail": "console not built: run `npm install && npm run build` in frontend/"}

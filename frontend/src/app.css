@@ -1,0 +1,19 @@
+/* Dummy DAQ on NEON: a card per stand-in, side by side when there is room. */
+.dd-grid { display: flex; flex-wrap: wrap; gap: var(--neon-gap); align-items: flex-start; }
+/* Each card only as wide as what is in it. */
+.dd-grid > .neon-panel { flex: none; }
+.dd-stack { display: flex; flex-direction: column; gap: 18px; }
+.dd-nums { display: flex; gap: 32px; }
+.dd-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; padding-top: 14px; border-top: 1px solid var(--neon-line); }
+.dd-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dd-field .neon-input { width: 88px; box-sizing: border-box; }
+.dd-keys { display: flex; gap: 8px; }
+/* NEXT m is a key: press it to edit; it edits in place, as tall as the tag. */
+.dd-tagkey { all: unset; cursor: pointer; }
+.dd-tagkey:hover .neon-fixed { border-color: var(--neon-accent); }
+.dd-tagkey:focus-visible .neon-fixed { outline: 2px solid var(--neon-accent); outline-offset: 1px; }
+.dd-nextedit { display: inline-flex; align-items: center; gap: 6px; }
+.dd-nextedit .neon-input { width: 72px; height: 24px; padding: 0 6px; box-sizing: border-box; font-size: var(--neon-fs-small); }
+.dd-nextedit .neon-command { height: 24px; }
+/* RUN / NEXT stand a little apart from the name, not run into "DAQ". */
+.neon-panel-title > .neon-fixed, .neon-panel-title > .dd-tagkey, .neon-panel-title > .dd-nextedit { margin-left: 12px; }
