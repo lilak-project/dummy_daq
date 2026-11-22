@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Brand, Choice, Command, Empty, Hold, Panel, Readout, Screen, Spacer, StateDot, ThemeSwitch } from "@neon"
 
 import { url } from "./portal-base"
@@ -138,9 +138,6 @@ function RoleCard({
   const [seconds, setSeconds] = useState(30)
   /** The NEXT number being edited; null while it is shown as a tag. */
   const [editing, setEditing] = useState<string | null>(null)
-  /** Opened once: from then on closing plays the roll back (not on first paint). */
-  const [touched, setTouched] = useState(false)
-  const field = useRef<HTMLInputElement>(null)
   const down = status === "down"
   const s = down ? undefined : status
   const active = !!s?.active
@@ -163,41 +160,40 @@ function RoleCard({
       title={
         <>
           {role.label} <span className="faint">DAQ{elog ? " · elog" : ""}</span>{" "}
-          {/* The run number in its circle. Press it (between runs) and the
-              circle rolls left over NEXT, stops, opens out into the field, and
-              Set springs out on the right; Set (or Enter) plays it back. All of
-              it inside one fixed box, so nothing around it moves (rule 5) --
-              and RUN / NEXT keep the circle in one place, so Start moves nothing. */}
-          <span className={["dd-run", editing !== null && "editing", touched && "touched"].filter(Boolean).join(" ")}>
+          {/* RUN / NEXT on a plate, the number in a box drawn like the field it
+              becomes. Press the box (between runs): it turns into that field in
+              place and Set pops up beside it; Set or Enter turns it back. Set's
+              room is always kept, so nothing around it moves (rule 5), and RUN
+              and NEXT use the same plate and box, so Start moves nothing. */}
+          <span className={editing !== null ? "dd-run editing" : "dd-run"}>
             <span className={active ? "neon-fixed on" : "neon-fixed"}>
-              <span className="neon-fixed-label">{active || down ? "RUN" : "NEXT"}</span>
+            <span className="neon-fixed-label">{active || down ? "RUN" : "NEXT"}</span>
+            {editing === null ? (
               <button
                 type="button"
-                className="num dd-ball"
+                className="num dd-box"
                 title={active || down ? undefined : "Change the next run's number"}
-                disabled={active || down || editing !== null}
-                onClick={() => {
-                  setTouched(true)
-                  setEditing(String(nextNumber))
-                  window.setTimeout(() => field.current?.select(), 650)
-                }}
+                disabled={active || down}
+                onClick={() => setEditing(String(nextNumber))}
               >
                 {active || down ? (s?.number ?? 0) : nextNumber}
               </button>
+            ) : (
+              <input
+                className="neon-input num dd-box"
+                type="number"
+                min={1}
+                autoFocus
+                onFocus={(e) => e.target.select()}
+                value={editing}
+                onChange={(e) => setEditing(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void set()
+                  if (e.key === "Escape") setEditing(null)
+                }}
+              />
+            )}
             </span>
-            <input
-              ref={field}
-              className="neon-input num dd-runfield"
-              type="number"
-              min={1}
-              inert={editing === null}
-              value={editing ?? String(nextNumber)}
-              onChange={(e) => setEditing(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void set()
-                if (e.key === "Escape") setEditing(null)
-              }}
-            />
             <span className="dd-set" inert={editing === null}>
               <Command small onRun={() => void set()}>
                 Set

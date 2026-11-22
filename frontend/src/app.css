@@ -11,41 +11,16 @@
 /* RUN / NEXT stand a little apart from the name, not run into "DAQ". */
 .neon-panel-title > .dd-run { margin-left: 6px; }
 
-/* --- the run number: roll, open, Set; and back ---------------------------------
-   One fixed box (rule 5). Opening: the circle rolls left over the NEXT plate
-   (which fades as it passes), stops, opens into the field, then Set springs out
-   on the right. Closing plays it backwards. Each step's delay is set on the
-   state it goes TO, so the two directions run in their own order. */
-.dd-run { position: relative; display: inline-block; width: 136px; height: 34px; vertical-align: middle; }
-.dd-run > .neon-fixed { position: absolute; left: 0; top: 0; width: 84px; height: 34px; }
-/* The circle at a fixed spot over the plate's end, so the roll is exactly its distance. */
-.dd-run > .neon-fixed .dd-ball { position: absolute; left: 50px; top: 0; margin: 0; }
-.dd-run > .neon-fixed .neon-fixed-label { position: absolute; left: 0; top: 4px; }
-.dd-ball { border: 0; padding: 0; cursor: pointer; }
-.dd-ball:disabled { cursor: default; }
-.dd-ball:focus-visible { outline: 2px solid var(--neon-accent); outline-offset: 2px; }
-
-@keyframes dd-roll-in  { from { transform: none } to { transform: translateX(-50px) rotate(-360deg) } }
-@keyframes dd-roll-out { from { transform: translateX(-50px) rotate(-360deg) } to { transform: none } }
-
-/* closed (and closing) */
-.dd-run > .neon-fixed .neon-fixed-label { transition: opacity .2s ease .55s, background-color .6s ease; }
-.dd-run > .neon-fixed .dd-ball { transition: width .25s ease .15s, border-radius .25s ease .15s, background-color .25s ease .15s, color .2s ease .3s; }
-.dd-run.touched > .neon-fixed .dd-ball { animation: dd-roll-out .45s cubic-bezier(.3, .7, .4, 1) .35s both; }
-.dd-runfield { position: absolute; left: 0; top: 0; width: 76px; height: 34px; box-sizing: border-box; padding: 0 8px;
-  opacity: 0; transition: opacity .15s ease; }
-.dd-set { position: absolute; left: 82px; top: 0; opacity: 0; transform: translateX(26px) scale(.4);
-  transition: transform .25s ease, opacity .15s ease; }
-.dd-set .neon-command { height: 34px; }
-
-/* open (and opening) */
-.dd-run.editing > .neon-fixed .neon-fixed-label { opacity: 0; transition-delay: .18s, 0s; }
-.dd-run.editing > .neon-fixed .dd-ball { animation: dd-roll-in .45s cubic-bezier(.3, .7, .4, 1) both;
-  width: 76px; border-radius: 0; background-color: var(--neon-field); color: transparent;
-  transition-delay: .45s, .45s, .45s, 0s; }
-.dd-run.editing .dd-runfield { opacity: 1; transition-delay: .65s; }
-.dd-run.editing .dd-set { opacity: 1; transform: none; transition: transform .45s var(--tong-spring, ease) .7s, opacity .2s ease .7s; }
-
-@media (prefers-reduced-motion: reduce) {
-  .dd-run *, .dd-run.touched .dd-ball, .dd-run.editing > .neon-fixed .dd-ball { animation: none !important; transition: none !important; }
-}
+/* --- the run number: the kit's Tag (a plate and a box, tong.css) ---------------
+   Pressing the box swaps in the real field at the same size, and Set pops up
+   in the room kept for it -- quickly, and nothing moves (rule 5). */
+.dd-run { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.dd-box { width: 64px; }
+button.dd-box { cursor: pointer; transition: border-color .12s ease; }
+button.dd-box:hover:not(:disabled) { border-color: var(--neon-accent); }
+button.dd-box:disabled { cursor: default; }
+input.dd-box { height: 28px; text-align: right; }
+.dd-set { display: inline-flex; opacity: 0; transform: scale(.6); transform-origin: left center; transition: opacity .1s ease, transform .12s ease; }
+.dd-set .neon-command { height: 28px; }
+.dd-run.editing .dd-set { opacity: 1; transform: none; transition: opacity .1s ease, transform .18s var(--tong-spring, ease); }
+@media (prefers-reduced-motion: reduce) { .dd-set { transition: none; } }
