@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react"
-import { Brand, Choice, Command, Empty, Hold, Panel, Readout, Screen, Spacer, StateDot, Tag, ThemeSwitch } from "@neon"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { Brand, Choice, Command, Empty, Hold, Panel, Readout, Screen, Spacer, StateDot, ThemeSwitch } from "@neon"
 
 import { url } from "./portal-base"
 
@@ -138,6 +138,9 @@ function RoleCard({
   const [seconds, setSeconds] = useState(30)
   /** The NEXT number being edited; null while it is shown as a tag. */
   const [editing, setEditing] = useState<string | null>(null)
+  /** Opened once: from then on closing plays the roll back (not on first paint). */
+  const [touched, setTouched] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
   const down = status === "down"
   const s = down ? undefined : status
   const active = !!s?.active
@@ -160,33 +163,47 @@ function RoleCard({
       title={
         <>
           {role.label} <span className="faint">DAQ{elog ? " · elog" : ""}</span>{" "}
-          {/* RUN n while that run is open; NEXT m once it is over -- press it to
-              change the number the next run takes. */}
-          {active || down ? (
-            <Tag label="RUN" on={active}>{s?.number ?? 0}</Tag>
-          ) : editing === null ? (
-            <button type="button" className="dd-tagkey" title="Change the next run's number" onClick={() => setEditing(String(nextNumber))}>
-              <Tag label="NEXT">{nextNumber}</Tag>
-            </button>
-          ) : (
-            <span className="dd-nextedit">
-              <input
-                className="neon-input num"
-                type="number"
-                min={1}
-                autoFocus
-                value={editing}
-                onChange={(e) => setEditing(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void set()
-                  if (e.key === "Escape") setEditing(null)
+          {/* The run number in its circle. Press it (between runs) and the
+              circle rolls left over NEXT, stops, opens out into the field, and
+              Set springs out on the right; Set (or Enter) plays it back. All of
+              it inside one fixed box, so nothing around it moves (rule 5) --
+              and RUN / NEXT keep the circle in one place, so Start moves nothing. */}
+          <span className={["dd-run", editing !== null && "editing", touched && "touched"].filter(Boolean).join(" ")}>
+            <span className={active ? "neon-fixed on" : "neon-fixed"}>
+              <span className="neon-fixed-label">{active || down ? "RUN" : "NEXT"}</span>
+              <button
+                type="button"
+                className="num dd-ball"
+                title={active || down ? undefined : "Change the next run's number"}
+                disabled={active || down || editing !== null}
+                onClick={() => {
+                  setTouched(true)
+                  setEditing(String(nextNumber))
+                  window.setTimeout(() => field.current?.select(), 650)
                 }}
-              />
+              >
+                {active || down ? (s?.number ?? 0) : nextNumber}
+              </button>
+            </span>
+            <input
+              ref={field}
+              className="neon-input num dd-runfield"
+              type="number"
+              min={1}
+              inert={editing === null}
+              value={editing ?? String(nextNumber)}
+              onChange={(e) => setEditing(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void set()
+                if (e.key === "Escape") setEditing(null)
+              }}
+            />
+            <span className="dd-set" inert={editing === null}>
               <Command small onRun={() => void set()}>
                 Set
               </Command>
             </span>
-          )}
+          </span>
         </>
       }
       actions={
@@ -197,7 +214,11 @@ function RoleCard({
     >
       <div className="dd-stack">
         <div className="dd-nums">
+          {/* Both numbers in trays, so their labels and figures line up; the
+              run clock is yellow while it runs, beside the blue rate. */}
           <Readout
+            tray={active ? "sun" : true}
+            tone="idle"
             label="Elapsed"
             // Room for the widest it gets (rule 5), and not a digit more.
             value={
@@ -208,6 +229,8 @@ function RoleCard({
             unit="s"
           />
           <Readout
+            tray
+            tone={down ? "alarm" : active ? "ok" : "idle"}
             label="Trigger rate"
             value={<Hold reserve={["888.8"]}>{typeof r.trigger_rate === "number" ? r.trigger_rate.toFixed(1) : "—"}</Hold>}
             unit="trigger/s"
@@ -243,7 +266,7 @@ function RoleCard({
         </div>
 
         <div className="dd-keys">
-          <Command disabled={down || active} onRun={() => void start()}>
+          <Command primary disabled={down || active} onRun={() => void start()}>
             Start
           </Command>
           <Command danger disabled={down || !active} onRun={onStop}>
