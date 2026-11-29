@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Brand, Choice, Command, Empty, Hold, Panel, Readout, Screen, Spacer, StateDot, ThemeSwitch } from "@neon"
+import { Brand, Choice, Empty, Hold, Panel, Readout, RunBar, RunLink, Screen, Spacer, StateDot, ThemeSwitch, type RunLinkView } from "@neon"
 
 import { url } from "./portal-base"
 
@@ -39,6 +39,10 @@ export default function App() {
   const [status, setStatus] = useState<Record<string, Status | "down">>({})
   const [elog, setElog] = useState<Record<string, boolean>>({})
   const [live, setLive] = useState(true)
+  const [link, setLink] = useState<RunLinkView | null>(null)
+  const [linkError, setLinkError] = useState<string | null>(null)
+  const [peers, setPeers] = useState<string[]>([])
+  useEffect(() => { get<string[]>("/api/run/peers").then(setPeers).catch(() => undefined) }, [])
 
   const poll = useCallback(async (list: Role[]) => {
     const next: Record<string, Status | "down"> = {}
@@ -48,6 +52,7 @@ export default function App() {
       }),
     )
     setStatus(next)
+    get<RunLinkView>("/api/run/link").then(setLink).catch(() => undefined)
     try {
       const health = await get<Health>("/api/health")
       setElog(Object.fromEntries(health.roles.map((r) => [r.key, r.elog_registered])))
@@ -76,6 +81,12 @@ export default function App() {
 
   const act = async (path: string) => {
     await fetch(url(path), { method: "POST" }).catch(() => undefined)
+    if (roles) void poll(roles)
+  }
+
+  const attach = async (leader: string) => {
+    const answer = await fetch(url(`/api/run/attach?leader=${encodeURIComponent(leader)}`), { method: "POST" }).catch(() => null)
+    setLinkError(answer && !answer.ok ? ((await answer.json().catch(() => null))?.detail ?? `${answer.status}`) : null)
     if (roles) void poll(roles)
   }
 
@@ -113,6 +124,8 @@ export default function App() {
               onStop={() => void act(`/api/${role.key}/run/stop`)}
             />
           ))}
+          {/* The main role's run is the service's run: it is what attach follows and announces. */}
+          <RunLink view={link} control error={linkError} onAttach={(name) => void attach(name)} onDetach={() => void attach("")} peers={peers} />
         </div>
       )}
     </Screen>
@@ -136,70 +149,25 @@ function RoleCard({
 }) {
   const [timed, setTimed] = useState(true)
   const [seconds, setSeconds] = useState(30)
-  /** The NEXT number being edited; null while it is shown as a tag. */
-  const [editing, setEditing] = useState<string | null>(null)
   const down = status === "down"
   const s = down ? undefined : status
   const active = !!s?.active
   const r = s?.readings ?? {}
   const nextNumber = s?.next ?? (s?.number ?? 0) + 1
 
-  const set = async () => {
-    const n = Number(editing)
-    if (editing !== null && Number.isInteger(n) && n >= 1 && n !== nextNumber) await onNext(n)
-    setEditing(null)
-  }
-  // Start with the box still open counts as pressing Set first.
-  const start = async () => {
-    if (editing !== null) await set()
+  /** `label` is RunBar's: "" for the next number, else the number typed. */
+  const start = async (label: string) => {
+    const n = Number(label)
+    if (label !== "" && Number.isInteger(n) && n >= 1 && n !== nextNumber) await onNext(n)
     await onStart(timed ? seconds : 0)
   }
+
 
   return (
     <Panel
       title={
         <>
-          {role.label} <span className="faint">DAQ{elog ? " · elog" : ""}</span>{" "}
-          {/* RUN / NEXT on a plate, the number in a box drawn like the field it
-              becomes. Press the box (between runs): it turns into that field in
-              place and Set pops up beside it; Set or Enter turns it back. Set's
-              room is always kept, so nothing around it moves (rule 5), and RUN
-              and NEXT use the same plate and box, so Start moves nothing. */}
-          <span className={editing !== null ? "dd-run editing" : "dd-run"}>
-            <span className={active ? "neon-fixed on" : "neon-fixed"}>
-            <span className="neon-fixed-label">{active || down ? "RUN" : "NEXT"}</span>
-            {editing === null ? (
-              <button
-                type="button"
-                className="num dd-box"
-                title={active || down ? undefined : "Change the next run's number"}
-                disabled={active || down}
-                onClick={() => setEditing(String(nextNumber))}
-              >
-                {active || down ? (s?.number ?? 0) : nextNumber}
-              </button>
-            ) : (
-              <input
-                className="neon-input num dd-box"
-                type="number"
-                min={1}
-                autoFocus
-                onFocus={(e) => e.target.select()}
-                value={editing}
-                onChange={(e) => setEditing(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void set()
-                  if (e.key === "Escape") setEditing(null)
-                }}
-              />
-            )}
-            </span>
-            <span className="dd-set" inert={editing === null}>
-              <Command small onRun={() => void set()}>
-                Set
-              </Command>
-            </span>
-          </span>
+          {role.label} <span className="faint">DAQ{elog ? " · elog" : ""}</span>
         </>
       }
       actions={
@@ -233,42 +201,41 @@ function RoleCard({
           />
         </div>
 
-        <div className="dd-form">
-          <label className="dd-field">
-            <span className="faint">Run length</span>
-            <Choice
-              value={timed ? "timed" : "open"}
-              onChange={(v) => setTimed(v === "timed")}
-              disabled={active}
-              options={[
-                { value: "timed", label: "Timed" },
-                { value: "open", label: "Continuous" },
-              ]}
-            />
-          </label>
-          <label className="dd-field">
-            <span className="faint">Seconds</span>
-            <input
-              className="neon-input num"
-              type="number"
-              min={1}
-              step={1}
-              value={timed ? seconds : ""}
-              placeholder="until Stop"
-              disabled={active || !timed}
-              onChange={(e) => setSeconds(Math.max(1, Number(e.target.value) || 1))}
-            />
-          </label>
-        </div>
-
-        <div className="dd-keys">
-          <Command primary disabled={down || active} onRun={() => void start()}>
-            Start
-          </Command>
-          <Command danger disabled={down || !active} onRun={onStop}>
-            Stop
-          </Command>
-        </div>
+        {/* The kit's run row: NEXT (press it to type a number), Start / Stop, and
+            this rig's own run length beside the keys. */}
+        <RunBar
+          run={active ? String(s?.number ?? 0) : null}
+          next={String(nextNumber)}
+          control
+          blocked={down ? "the role does not answer" : active ? "one run at a time — stop this one first" : null}
+          onStart={(label) => void start(label)}
+          onStop={onStop}
+          extra={
+            <>
+              <Choice
+                small
+                value={timed ? "timed" : "open"}
+                onChange={(v) => setTimed(v === "timed")}
+                disabled={active}
+                options={[
+                  { value: "timed", label: "Timed" },
+                  { value: "open", label: "Continuous" },
+                ]}
+              />
+              <input
+                className="neon-input num dd-secs"
+                type="number"
+                min={1}
+                step={1}
+                title="Run length, seconds"
+                value={timed ? seconds : ""}
+                placeholder="until Stop"
+                disabled={active || !timed}
+                onChange={(e) => setSeconds(Math.max(1, Number(e.target.value) || 1))}
+              />
+            </>
+          }
+        />
       </div>
     </Panel>
   )

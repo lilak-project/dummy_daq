@@ -14,6 +14,7 @@ which is what makes a logbook test readable.
 from __future__ import annotations
 
 import logging
+import threading
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -37,6 +38,20 @@ def _role(name: str):
 @app.on_event("startup")
 def _start_watcher() -> None:
     elog.watch_timed_runs()
+    # A run the leader began while we were down is followed now.
+    threading.Thread(target=elog.link.catch_up, name="run-catch-up", daemon=True).start()
+
+
+app.include_router(elog.link.router())
+
+
+@app.post("/api/run/attach", tags=["run"])
+def run_attach(leader: str = "") -> dict:
+    """Follow `leader`'s runs (a portal service name); empty stops following."""
+    try:
+        return elog.link.attach(leader) if leader else elog.link.detach()
+    except Exception as err:  # noqa: BLE001 -- the leader's answer, shown as it is
+        raise HTTPException(502, f"cannot attach to {leader!r}: {err}") from None
 
 
 @app.get("/api/health", tags=["meta"])
@@ -74,13 +89,7 @@ async def elog_endpoint(role: str, request: Request):
         return elog.handshake_payload(r)
 
     if event == "elog_credentials":
-        url, token = envelope.get("elog_url"), envelope.get("elog_token")
-        if not url or not token:
-            return JSONResponse(status_code=400,
-                                content={"detail": "elog_url and elog_token are both required"})
-        elog.save_credentials(r, url, token)
-        log.info("[%s] elog credentials stored; runs will be pushed to %s", r.key, url)
-        return {"ok": True}
+        return elog._link(r).take_credentials(envelope)
 
     # Anything else is a data request (mode = task | snapshot | realtime). Answer
     # from state we already hold — elog gives a webhook 5 seconds.

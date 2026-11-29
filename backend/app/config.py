@@ -26,6 +26,8 @@ _SPEC = os.environ.get(
 )
 
 LABEL = os.environ.get("DUMMY_LABEL", "Dummy DAQ")
+#: Our portal name, as other services address us (portal://<SERVICE>/...).
+SERVICE = os.environ.get("PORTAL_SERVICE", "dummy_daq")
 
 #: Same rule the real services use: under the portal, state lives in the portal's
 #: data dir for this service; standalone it sits beside the code.

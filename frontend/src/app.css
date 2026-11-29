@@ -4,23 +4,5 @@
 .dd-grid > .neon-panel { flex: none; }
 .dd-stack { display: flex; flex-direction: column; gap: 18px; }
 .dd-nums { display: flex; gap: 32px; }
-.dd-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; padding-top: 14px; border-top: 1px solid var(--neon-line); }
-.dd-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.dd-field .neon-input { width: 88px; box-sizing: border-box; }
-.dd-keys { display: flex; gap: 8px; }
-/* RUN / NEXT stand a little apart from the name, not run into "DAQ". */
-.neon-panel-title > .dd-run { margin-left: 6px; }
-
-/* --- the run number: the kit's Tag (a plate and a box, tong.css) ---------------
-   Pressing the box swaps in the real field at the same size, and Set pops up
-   in the room kept for it -- quickly, and nothing moves (rule 5). */
-.dd-run { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
-.dd-box { width: 64px; }
-button.dd-box { cursor: pointer; transition: border-color .12s ease; }
-button.dd-box:hover:not(:disabled) { border-color: var(--neon-accent); }
-button.dd-box:disabled { cursor: default; }
-input.dd-box { height: 28px; text-align: right; }
-.dd-set { display: inline-flex; opacity: 0; transform: scale(.6); transform-origin: left center; transition: opacity .1s ease, transform .12s ease; }
-.dd-set .neon-command { height: 28px; }
-.dd-run.editing .dd-set { opacity: 1; transform: none; transition: opacity .1s ease, transform .18s var(--tong-spring, ease); }
-@media (prefers-reduced-motion: reduce) { .dd-set { transition: none; } }
+/* The run length's seconds, beside RunBar's keys. */
+.dd-secs { width: 88px; box-sizing: border-box; }

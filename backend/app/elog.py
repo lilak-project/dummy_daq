@@ -18,15 +18,15 @@ import json
 import random
 import threading
 import time
-import urllib.error
-import urllib.request
+import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from . import config, portal_peer
+from lilak_daq import RunLink
+from lilak_daq.elog import LOG_TYPE_END, LOG_TYPE_START, ElogLink
 
-LOG_TYPE_START, LOG_TYPE_END = 12, 13
-TIMEOUT = 5.0
+from . import config
+
 
 
 # ── State ────────────────────────────────────────────────────────────────────
@@ -37,14 +37,17 @@ def _read(path, default):
         return default
 
 
+def _link(role) -> ElogLink:
+    """The role's link to elog (address, token 0600, push) -- shared, lilak_daq.elog."""
+    return ElogLink(role.credentials, logging.getLogger(f"dummy_daq.elog.{role.key}"))
+
+
 def load_credentials(role) -> dict:
-    return _read(role.credentials, {})
+    return _link(role).load()
 
 
 def save_credentials(role, elog_url: str, elog_token: str) -> None:
-    role.dir.mkdir(parents=True, exist_ok=True)
-    role.credentials.write_text(
-        json.dumps({"elog_url": elog_url, "elog_token": elog_token}, indent=2) + "\n")
+    _link(role).save(elog_url, elog_token)
 
 
 def load_run(role) -> dict:
@@ -119,38 +122,9 @@ def status_reply(role, run_number: Optional[int] = None) -> dict:
 
 
 # ── Push (systems only) ──────────────────────────────────────────────────────
-def _post(role, log_type: int, run_number: int, title: str, body: str,
-          fields: dict | None = None) -> None:
-    creds = load_credentials(role)
-    url, token = creds.get("elog_url"), creds.get("elog_token")
-    if not url or not token:
-        print(f"[elog:{role.key}] no credentials yet; run {run_number} not pushed", flush=True)
-        return
-    try:
-        target = portal_peer.resolve(url.rstrip("/")) + "/api/logs"
-    except portal_peer.PortalPeerError as err:
-        print(f"[elog:{role.key}] cannot reach elog: {err}", flush=True)
-        return
-    envelope = {"title": title, "body": body, "log_type": log_type,
-                "run_number": run_number, "is_auto": True}
-    if fields:
-        envelope["format_fields"] = fields
-    req = urllib.request.Request(
-        target, data=json.dumps(envelope).encode(),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
-        method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as answer:
-            print(f"[elog:{role.key}] run {run_number} {'start' if log_type == LOG_TYPE_START else 'end'}"
-                  f" -> HTTP {answer.status}", flush=True)
-    except (urllib.error.URLError, OSError) as err:
-        # A logbook being unreachable is never the DAQ's problem.
-        print(f"[elog:{role.key}] push failed for run {run_number}: {err}", flush=True)
-
-
 def push(role, log_type: int, run_number: int, title: str, body: str, fields=None) -> None:
-    threading.Thread(target=_post, args=(role, log_type, run_number, title, body, fields),
-                     name=f"elog-push-{role.key}-{run_number}", daemon=True).start()
+    """One log into elog on its own thread; elog being down is never the DAQ's problem."""
+    _link(role).push(log_type, run_number, title, body, fields)
 
 
 def start_run(role, seconds: Optional[float] = None) -> dict:
@@ -162,6 +136,8 @@ def start_run(role, seconds: Optional[float] = None) -> dict:
     run.update(number=run.pop("next", None) or (run.get("number") or 0) + 1, active=True, started_at=now,
                stopped_at=None, stop_at=(now + seconds) if seconds else None)
     save_run(role, run)
+    if role is MAIN:
+        link.announce("start", run["number"])
     if role.is_system:
         body = [f"started: {datetime.now(timezone.utc).isoformat(timespec='seconds')}"]
         if seconds:
@@ -180,6 +156,8 @@ def stop_run(role) -> dict:
     end = min(time.time(), run["stop_at"]) if run.get("stop_at") else time.time()
     run.update(active=False, stopped_at=end, stop_at=None)
     save_run(role, run)
+    if role is MAIN:
+        link.announce("stop", run["number"])
     if role.is_system:
         r = readings(role)
         # Start and End carry the same base, so the pair reads together in a list.
@@ -212,3 +190,40 @@ def watch_timed_runs(interval: float = 1.0) -> threading.Thread:
     thread = threading.Thread(target=loop, name="timed-run-watch", daemon=True)
     thread.start()
     return thread
+
+
+# ── Attach (NEON.md, "Control services") ─────────────────────────────────────
+#: The role whose run is the service's run: others follow it, and it follows
+#: whatever this service is attached to. One portal service, so one run signal.
+MAIN = next((r for r in config.ROLES.values() if r.kind == "main_system"), next(iter(config.ROLES.values())))
+
+
+def _state() -> dict:
+    run = load_run(MAIN)
+    return {"state": "running" if run.get("active") else "idle", "run": run.get("number") or None,
+            "started": run.get("started_at"), "stopped": run.get("stopped_at"), "linked": run.get("linked")}
+
+
+def _on_event(event: str, payload: dict):
+    """The service this follows started or stopped a run: do the same, with our own number."""
+    if event == "start":
+        if load_run(MAIN).get("active"):
+            stop_run(MAIN)  # its End log goes out before the new Start
+        run = start_run(MAIN)
+        run["linked"] = payload.get("key")
+        save_run(MAIN, run)
+        return run["number"]
+    if event == "stop":
+        return stop_run(MAIN).get("number")
+    return None
+
+
+def _on_linked(follower: str, reply: dict) -> None:
+    """A follower answered with its own run: keep it beside ours, for History."""
+    run = load_run(MAIN)
+    if reply.get("run") is not None:
+        run.setdefault("followers", {})[follower] = reply["run"]
+        save_run(MAIN, run)
+
+
+link = RunLink(config.STATE_DIR, _state, _on_event, _on_linked, me=config.SERVICE)
