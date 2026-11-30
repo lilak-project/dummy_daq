@@ -1,7 +1,4 @@
-/* Dummy DAQ on NEON: a card per stand-in, side by side when there is room. */
-.dd-grid { display: flex; flex-wrap: wrap; gap: var(--neon-gap); align-items: flex-start; }
-/* Each card only as wide as what is in it. */
-.dd-grid > .neon-panel { flex: none; }
+/* Dummy DAQ on NEON: a card per stand-in, in the kit TileGrid. */
 .dd-stack { display: flex; flex-direction: column; gap: 18px; }
 .dd-nums { display: flex; gap: 32px; }
 /* The run length's seconds, beside RunBar's keys. */

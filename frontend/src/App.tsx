@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Brand, Choice, Empty, Hold, Panel, Readout, RunBar, RunLink, Screen, Spacer, StateDot, ThemeSwitch, type RunLinkView } from "@neon"
+import { Brand, Choice, Empty, Hold, Panel, Readout, RunBar, RunLink, Screen, Spacer, StateDot, ThemeSwitch, TileGrid, type RunLinkView } from "@neon"
 
 import { url } from "./portal-base"
 
@@ -112,7 +112,8 @@ export default function App() {
       ) : roles.length === 0 ? (
         <Empty>No roles configured (DUMMY_ROLES).</Empty>
       ) : (
-        <div className="dd-grid">
+        // The kit grid: every box one width, a row's boxes one height, one column on a phone.
+        <TileGrid columns={3} minWidth={420}>
           {roles.map((role) => (
             <RoleCard
               key={role.key}
@@ -126,7 +127,7 @@ export default function App() {
           ))}
           {/* The main role's run is the service's run: it is what attach follows and announces. */}
           <RunLink view={link} control error={linkError} onAttach={(name) => void attach(name)} onDetach={() => void attach("")} peers={peers} />
-        </div>
+        </TileGrid>
       )}
     </Screen>
   )
